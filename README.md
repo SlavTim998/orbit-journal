@@ -2,18 +2,24 @@
 
 [Open Orbit](https://slavtim998.github.io/orbit-journal/)
 
-A personal school planner in English and Russian. Track assignments, weekly lessons, attendance, notes and grades. The calculator estimates the points needed on your next assignment to reach a target percentage.
+A bilingual journal for grades, assignments, schedules, attendance and notes.
 
-## Getting started
+## Sign in
 
-The first visit loads sample data. Open **Settings → Clear journal** to start with an empty journal. Change the student name and grade level in Settings. Use **Русский** in the sidebar to switch languages.
+Create an account with an email address and a unique password of at least 12 characters. Email is an identifier only. There is no email verification or password recovery. Store the password safely. Sign in again after reloading or closing the tab.
 
-Orbit stores entries in your browser on this device. To move your records, download a backup from Settings on the old site and restore it from Settings on the new one. Keep backup files private and out of this public repository.
+If you used the local version, check the option to move your previous browser journal when registering, or move it later in Settings. Only migrate your own data. Without migration, an old unencrypted browser copy stays on that device. New accounts start with sample entries. You can clear them in Settings.
+
+Changes sync to the account on save. Reopen the journal to see changes made elsewhere. If another tab saves first, download a backup of any unsaved changes before signing in again. JSON backups are unencrypted and should stay private.
 
 ## Как начать
 
-Нажмите **Русский** в боковом меню. В настройках можно изменить имя и класс, убрать демонстрационные записи и загрузить резервную копию. Данные хранятся в браузере. Перед сменой устройства или адреса сайта скачайте копию и храните её у себя.
+Нажмите **Русский**, затем **Зарегистрироваться**. Используйте адрес почты и уникальный пароль от 12 символов. Почта служит логином. Подтверждения адреса и восстановления пароля нет. После перезагрузки страницы нужно войти снова.
 
-## Development
+Если вы пользовались прежней версией, отметьте перенос записей при регистрации или перенесите дневник в настройках. Без переноса старая незашифрованная копия остаётся в этом браузере. Переносите только свои записи. Примеры можно удалить в настройках. Скачанные резервные копии не зашифрованы.
 
-Serve this directory with a static HTTP server. No build step or external dependencies are required. GitHub Pages serves the root of the main branch.
+## Hosting
+
+GitHub Pages serves the HTML, CSS, JS and SVG files from the root of main. The public web client uses a separate HTTPS Worker and D1 binding named DB. The server directory contains the API source and initial database migration for reference. Publishing the static frontend does not deploy the Worker. The production Worker also embeds the same client files for same-origin visits.
+
+The browser uses Web Crypto to derive separate data encryption and access keys from the password and account salt. The service stores an email digest, salt, access verifier, encrypted journal and revision. The key stays in memory while the journal is open. Do not commit credentials, private journal entries or backup files.

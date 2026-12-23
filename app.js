@@ -1,5 +1,6 @@
 const $=s=>document.querySelector(s), app=$('#app'), modal=$('#modal');
 const icons={
+logout:'<path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m5-13 5 5-5 5M8 12h12"/>',
 dashboard:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
 grades:'<path d="M4 20v-6a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v6zM10 20V5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v15zM16 20V10a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v10z"/>',
 tasks:'<rect x="4" y="5" width="16" height="16" rx="2.5"/><rect x="9" y="3" width="6" height="4" rx="1" fill="white"/><path d="m8 14 2.5 2.5L16 11"/>',
@@ -40,9 +41,90 @@ function demo(){
  schedule:classes.map(({id:c},i)=>({id:uid(),c,start:['08:00','09:00','10:00','11:00','12:40','13:40'][i],end:['08:50','09:50','10:50','11:50','13:30','14:30'][i],days:[1,2,3,4,5]})),
  attendance:Array.from({length:36},(_,i)=>i+1).filter(i=>![0,6].includes(new Date(day(-i)+'T12:00').getDay())).slice(0,25).map((i,j)=>({id:uid(),date:day(-i),status:j===4?'absent':j===9?'late':'present'})),notes:[]}
 }
-const key='orbit.student.v1';
-let db,temporary=false;
-try{db=JSON.parse(localStorage.getItem(key))||demo();localStorage.setItem(key,JSON.stringify(db))}catch{db=demo();temporary=true}
+let user=null,db={lang:navigator.language.startsWith('ru')?'ru':'en'},saving=Promise.resolve(),pendingSaves=0,saveError=null,signUp=false,busy=false;
+const legacyKey='orbit.student.v1';
+function legacy(){
+ try{const d=JSON.parse(localStorage.getItem(legacyKey));return validBackup(d)?d:null}catch{return null}
+}
+function accountView(register=false,email=''){
+ signUp=register;
+ const title=register?tr('Create account','Регистрация'):tr('Sign in','Вход');
+ const logo='<div class="brand"><img src="orbit.svg" alt="">Orbit</div>';
+ document.documentElement.lang=db.lang;document.title='Orbit · '+title;
+ app.innerHTML=`<div class="login-page"><section class="login-box">
+ <div class="login-art">${logo}<h2>${tr('Your school journal','Твой школьный дневник')}</h2><p>${tr('Check your grades, plan your week and keep track of homework.','Следи за оценками, планируй неделю и отмечай выполненные задания.')}</p></div>
+ <div class="login-main"><div class="login-top">${logo}${btn('language',icon('globe',18)+tr('Русский','English'),'link')}</div>
+ <h1>${title}</h1>
+ <form id="account" class="form" method="post">
+ ${field('email',tr('Email','Электронная почта'),email,'email','required maxlength="254" autocomplete="username" autocapitalize="none" placeholder="name@example.com"')}
+ ${field('password',tr('Password','Пароль'),'','password','required maxlength="256" autocomplete="'+(register?'new-password':'current-password')+'"'+(register?' minlength="12" placeholder="'+tr('At least 12 characters','Не менее 12 символов')+'"':''))}
+ ${register?field('repeat',tr('Confirm password','Повторите пароль'),'','password','required maxlength="256" autocomplete="new-password"')+
+ (legacy()?'<label class="inline"><input name="move" type="checkbox">'+tr('Move my existing journal from this browser into this account.','Перенести мой прежний дневник из этого браузера в аккаунт.')+'</label>':'')+
+ '<p class="muted">'+tr('Email is your login. Save your password in a safe place. There is no password reset.','Почта служит логином. Сохраните пароль в надёжном месте. Восстановление пароля недоступно.')+'</p>':''}
+ <div role="alert" class="error" id="authError"></div>
+ <button class="primary" type="submit">${register?tr('Create account','Зарегистрироваться'):tr('Sign in','Войти')}</button>
+ </form><div class="switch">${register?tr('Already have an account?','Уже есть аккаунт?'):tr('New to Orbit?','Нет аккаунта?')}
+ ${btn('switch',register?tr('Sign in','Войти'):tr('Create account','Зарегистрироваться'),'link')}</div></div></section></div>`;
+ const warning=$('#authError');
+ vault.ready().then(ok=>{if(!ok)throw Error()}).catch(()=>{if(warning.isConnected&&!busy&&!warning.textContent)warning.textContent=tr('Cannot connect to the journal. Check your connection and try again.','Нет связи с журналом. Проверьте подключение и повторите попытку.')})
+}
+async function authenticate(form){
+ if(busy||user)return;
+ const data=new FormData(form),email=data.get('email').trim().toLowerCase(),pass=data.get('password'),warning=$('#authError');
+ const submit=form.querySelector('button[type=submit]'),label=submit.textContent;
+ if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){warning.textContent=tr('Enter a valid email address.','Введите корректный адрес почты.');return}
+ if(signUp&&(pass.trim().length<12||pass!==data.get('repeat'))){
+ warning.textContent=pass.trim().length<12?tr('Use at least 12 characters.','Нужно не менее 12 символов.'):tr('Passwords do not match.','Пароли не совпадают.');return}
+ busy=true;warning.textContent='';submit.disabled=true;submit.textContent=tr('Please wait…','Подождите…');
+ try{
+  const move=signUp&&data.has('move')?legacy():null;
+  const initial=signUp?(move||{...demo(),lang:db.lang,name:tr('Student','Ученик')}):null;
+  const next=await vault.enter(email,pass,initial);
+  if(!validBackup(next.data))throw Error('Invalid data');
+  if(move)forgetLegacy(move);
+  user=next.user;db=next.data;saveError=null;go('dashboard');
+  if(signUp&&!move)notify(tr('Sample entries can be cleared in Settings.','Примеры можно удалить в настройках.'));
+ }catch(err){
+  warning.textContent=err.status===401?tr('Incorrect email or password.','Неверная почта или пароль.'):
+  err.status===409?tr('This email is already registered. Sign in instead.','Эта почта уже зарегистрирована. Войдите в аккаунт.'):
+  err.status===429?tr('Too many attempts. Try again in 10 minutes.','Слишком много попыток. Попробуйте через 10 минут.'):
+  err.status===413?tr('This journal exceeds the 1 MB limit.','Дневник превышает лимит в 1 МБ.'):
+  tr('Unable to connect. Please try again.','Не удалось подключиться. Попробуйте ещё раз.');
+ }finally{busy=false;submit.disabled=false;submit.textContent=label}
+}
+function forgetLegacy(data){
+ try{if(JSON.stringify(legacy())===JSON.stringify(data))localStorage.removeItem(legacyKey)}catch{}
+}
+function showSaveError(){
+ const el=$('#syncWarning');if(!el)return;
+ el.innerHTML=saveError? (saveError.status===409?tr('A newer copy exists. Download your changes before signing in again.','Есть более новая версия. Скачайте свои изменения перед повторным входом.'):saveError.status===413?tr('Over 1 MB. Download a copy and reduce your journal size.','Превышен лимит 1 МБ. Скачайте копию и уменьшите дневник.'):tr('Changes have not been saved.','Изменения не сохранены.'))+
+ (saveError.status===409?'':btn('retry',tr('Retry','Повторить'),'link'))+btn('download',tr('Download copy','Скачать копию'),'link'):''
+}
+function save(msg,moved=null){
+ const snapshot=structuredClone(db),current=user;
+ modal.close();render();pendingSaves++;
+ saving=saving.then(async()=>{
+  try{
+   await vault.write(current,snapshot);saveError=null;
+   if(moved)forgetLegacy(moved);
+   if(pendingSaves===1&&msg)notify(msg)
+  }catch(err){saveError=err}finally{pendingSaves--;showSaveError()}
+ });
+ return saving
+}
+async function logout(discard=false){
+ await saving;
+ if(saveError&&!discard)return confirmAction('discard',tr('Sign out and discard unsaved changes? Download a copy first to keep them.','Выйти и потерять несохранённые изменения? Чтобы сохранить их, сначала скачайте копию.'));
+ if(!user)return;
+ const lang=db.lang;
+ user=null;db={lang};backup=null;saveError=null;
+ modal.close();modal.innerHTML='';document.body.classList.remove('open');$('#toast').className='';
+ page='dashboard';selected=course='';accountView();window.scrollTo(0,0)
+}
+window.addEventListener('beforeunload',event=>{
+ if(pendingSaves||saveError){event.preventDefault();event.returnValue=true}
+});
+window.addEventListener('pageshow',e=>{if(e.persisted&&!pendingSaves&&!saveError)logout()});
 let page='dashboard',filter='open',course='',weekday=new Date().getDay(),selected='',timer;
 const tr=(a,b)=>db.lang==='ru'?b:a;
 const local=v=>{let i=names.indexOf(v),j=examples.indexOf(v);return esc(tr(v,i>=0?rus[i]:j>=0?exru[j]:new Map([['Homework','Домашняя работа'],['Quiz','Тест'],['Midterm','Контрольная']]).get(v)||v))};
@@ -55,7 +137,6 @@ const percent=p=>p==null?'—':Number((Math.floor((p+1e-10)*10)/10).toFixed(1))+
 const avg=arr=>arr.length?arr.reduce((s,n)=>s+n,0)/arr.length:null;
 function dateStr(s,opts={month:'short',day:'numeric'}){return new Date(s+'T12:00').toLocaleDateString(tr('en-US','ru-RU'),opts)}
 function notify(s){clearTimeout(timer);$('#toast').textContent=s;$('#toast').className='on';timer=setTimeout(()=>$('#toast').className='',3000)}
-function save(msg){try{localStorage.setItem(key,JSON.stringify(db));temporary=false}catch{temporary=true}modal.close();render();if(msg)notify(msg)}
 function go(p){page=p;selected='';course='';filter='open';if(p==='schedule')weekday=new Date().getDay();modal.close();render();window.scrollTo(0,0)}
 const pages=()=>({dashboard:tr('Dashboard','Обзор'),grades:tr('Grades','Оценки'),tasks:tr('Assignments','Задания'),schedule:tr('Schedule','Расписание'),attendance:tr('Attendance','Посещаемость'),calc:tr('Grade calculator','Калькулятор'),notes:tr('Notes','Заметки'),settings:tr('Settings','Настройки')})
 function btn(a,t,cl='',attrs=''){return `<button type="button" class="${cl}" data-action="${a}" ${attrs}>${t}</button>`}
@@ -65,19 +146,20 @@ const due=()=>pending().filter(o=>o.date===day()).length;
 const late=()=>pending().filter(o=>o.date<day()).length;
 const words=(n,a,b,c)=>n%10===1&&n%100!==11?a:n%10>=2&&n%10<=4&&(n%100<12||n%100>14)?b:c;
 function render(){
+ if(!user)return accountView();
  document.documentElement.lang=db.lang;document.title='Orbit · '+pages()[page];
  const nav=k=>btn('page:'+k,icon(k)+pages()[k]+(k==='tasks'&&pending().length?'<span class="count">'+pending().length+'</span>':''),'nav '+(page===k?'active':''),page===k?'aria-current="page"':'');
  app.innerHTML=`<aside><div class="brand"><img src="orbit.svg" alt="">Orbit${btn('menu',icon('close'),'mobile','aria-label="Close"')}</div>
  <nav>${['dashboard','grades','tasks','schedule','attendance'].map(nav).join('')}<div class="divider"></div><small>${tr('Tools','Инструменты')}</small>${nav('calc')}${nav('notes')}</nav>
- <div class="bottom">${btn('lang',icon('globe')+tr('Русский','English'),'nav')}${nav('settings')}
+ <div class="bottom">${btn('lang',icon('globe')+tr('Русский','English'),'nav')}${nav('settings')}${btn('logout',icon('logout')+tr('Sign out','Выйти'),'nav logout')}
  ${btn('page:settings',`<span class="avatar">${esc(db.name.split(/\s+/).slice(0,2).map(s=>s[0]).join('').toUpperCase())}</span><span class="stack"><b>${esc(db.name)}</b><span>${tr('Grade '+db.year,db.year+' класс')}</span></span>`,'profile')}</div></aside>
  <div id="veil" data-action="menu"></div><main><header>${btn('menu',icon('menu',24),'mobile','aria-label="Menu"')}<h1>${pages()[page]}</h1>
  <div class="today">${icon('date',19)}${dateStr(day(),{weekday:'short',month:'long',day:'numeric',year:'numeric'})}</div>
  ${btn('notify',icon('bell',22)+(due()+late()?'<i></i>':''),'bell','aria-label="'+tr('Notifications','Уведомления')+'"')}
  ${btn('add',icon('plus',20)+'<span>'+tr('Add new','Добавить')+'</span>','primary topadd','aria-label="'+tr('Add new','Добавить')+'"')}</header>
- ${temporary?'<p>'+tr('Storage unavailable. Changes last only until reload.','Хранилище недоступно. Записи пропадут при перезагрузке.')+'</p>':''}
+ <div id="syncWarning" role="alert"></div>
  ${({dashboard,grades,tasks,schedule,attendance,calc,notes,settings})[page]()}</main>`;
- if(page==='calc'&&db.classes.length)estimate()
+ showSaveError();if(page==='calc'&&db.classes.length)estimate()
 }
 function heading(t,action=''){return '<div class="head"><h2>'+t+'</h2>'+action+'</div>'}
 function stats(){
@@ -151,8 +233,9 @@ function estimate(){
 }
 function notes(){return `<section class="panel">${heading(tr('My notes','Мои заметки'),add('notes',tr('Note','Заметка')))}${db.notes.map(o=>btn('edit:notes:'+o.id,label(esc(o.name),esc(o.desc)),'note row')).join('')||empty(tr('Save study ideas and reminders here.','Сохраняйте здесь идеи и напоминания.'))}</section>`}
 function settings(){
- return `<section class="panel">${heading(tr('Student profile','Профиль ученика'))}<form class="form" id="profile">${field('name',tr('Name','Имя'),db.name,'text','required maxlength="45"')}${select('year',tr('Grade level','Класс'),Array.from({length:12},(_,i)=>[i+1,i+1]),db.year)}${select('lang',tr('Language','Язык'),[['en','English'],['ru','Русский']],db.lang)}<button class="primary">${tr('Save changes','Сохранить')}</button></form></section>
- <section class="panel">${heading(tr('Journal data','Данные журнала'))}<p class="muted">${tr('This journal starts with sample entries. Records are saved in this browser only. Clearing the journal removes all classes, grades, assignments, lessons, attendance and notes. Your profile stays.','В начале журнал заполнен примерами. Все записи сохраняются только в этом браузере. Очистка удалит все предметы, оценки, задания, уроки, посещаемость и заметки. Профиль сохранится.')}</p><div class="controls">${btn('download',tr('Download backup','Скачать копию'),'secondary')}${btn('upload',tr('Restore backup','Загрузить копию'),'secondary')}<input type="file" id="backup" accept="application/json,.json" hidden></div><div class="controls">${btn('clear',tr('Clear journal','Очистить журнал'),'danger')}${btn('demo',tr('Restore sample data','Загрузить примеры'),'secondary')}</div></section>`
+ return `<section class="panel">${heading(tr('Account','Аккаунт'),btn('logout',tr('Sign out','Выйти'),'secondary'))}<p class="muted" style="overflow-wrap:anywhere">${esc(user.email)}</p>
+ ${legacy()?btn('move',tr('Move previous browser journal here','Перенести прежний дневник из браузера'),'secondary'):''}</section><section class="panel">${heading(tr('Student profile','Профиль ученика'))}<form class="form" id="profile">${field('name',tr('Name','Имя'),db.name,'text','required maxlength="45"')}${select('year',tr('Grade level','Класс'),Array.from({length:12},(_,i)=>[i+1,i+1]),db.year)}${select('lang',tr('Language','Язык'),[['en','English'],['ru','Русский']],db.lang)}<button class="primary">${tr('Save changes','Сохранить')}</button></form></section>
+ <section class="panel">${heading(tr('Journal data','Данные журнала'))}<p class="muted">${tr('This journal starts with sample entries. Records are encrypted in your browser and saved to your account. Downloaded backups are not encrypted. Clearing the journal removes all classes, grades, assignments, lessons, attendance and notes. Your profile stays.','В начале журнал заполнен примерами. Записи шифруются в браузере и сохраняются в аккаунте. Скачанные резервные копии не зашифрованы. Очистка удалит все предметы, оценки, задания, уроки, посещаемость и заметки. Профиль сохранится.')}</p><div class="controls">${btn('download',tr('Download backup','Скачать копию'),'secondary')}${btn('upload',tr('Restore backup','Загрузить копию'),'secondary')}<input type="file" id="backup" accept="application/json,.json" hidden></div><div class="controls">${btn('clear',tr('Clear journal','Очистить журнал'),'danger')}${btn('demo',tr('Restore sample data','Загрузить примеры'),'secondary')}</div></section>`
 }
 
 function popup(title,body){
@@ -181,12 +264,13 @@ function validBackup(d){
  d.notes.every(n=>name(n.name)&&txt(n.desc,8000))
 }
 async function loadBackup(file){
+ const owner=user;
  if(!file)return;
  try{
  if(file.size>5000000)throw Error();
  const d=JSON.parse(await file.text());
  if(!validBackup(d))throw Error();
- backup=d;confirmAction('restore',tr('Replace your profile and all current records with this backup?','Заменить профиль и все текущие записи данными из этой копии?'))
+ if(owner!==user)return;backup=d;confirmAction('restore',tr('Replace your profile and all current records with this backup?','Заменить профиль и все текущие записи данными из этой копии?'))
  }catch{notify(tr('Choose a valid Orbit backup (up to 5 MB).','Выберите резервную копию Orbit размером до 5 МБ.'))}
 }
 const types=()=>({tasks:tr('Assignment','Задание'),grades:tr('Grade','Оценка'),classes:tr('Class','Предмет'),schedule:tr('Lesson','Урок'),attendance:tr('Attendance','Посещаемость'),notes:tr('Note','Заметка')});
@@ -216,7 +300,19 @@ function confirmAction(action,msg){
 document.addEventListener('click',e=>{
  const a=e.target.closest('[data-action]')?.dataset.action;if(!a)return;
  const [act,k,id]=a.split(':');
+ if(!user){
+ if(busy)return;
+ if(act==='language'||act==='switch'){
+ const mail=$('#account').elements.namedItem('email').value;
+ if(act==='language')db.lang=tr('ru','en');
+ accountView(act==='switch'?!signUp:signUp,mail)}
+ return}
  switch(act){
+ case 'logout':return logout();
+ case 'discard':return logout(true);
+ case 'retry':return save(tr('Saved','Сохранено'));
+ case 'move':return confirmAction('movenow',tr('Replace this account’s journal with the old browser copy and remove the old local copy after saving?', 'Заменить дневник аккаунта прежней копией из браузера и удалить локальную копию после сохранения?'));
+ case 'movenow':{const d=legacy();if(!d)return modal.close();db=d;page='dashboard';course=selected='';return save(tr('Journal moved','Дневник перенесён'),d)}
  case 'menu':document.body.classList.toggle('open');return;
  case 'page':document.body.classList.remove('open');return go(k);
  case 'lang':db.lang=tr('ru','en');document.body.classList.remove('open');return save();
@@ -247,7 +343,7 @@ document.addEventListener('change',e=>{
  else if(page==='tasks'&&e.target.matches('main select')){course=e.target.value;render()}
 })
 document.addEventListener('submit',e=>{
- e.preventDefault();let form=e.target,data=new FormData(form),v=Object.fromEntries(data),{type:k,id,next}=form.dataset;
+ e.preventDefault();if(e.target.id==='account')return authenticate(e.target);if(!user)return;let form=e.target,data=new FormData(form),v=Object.fromEntries(data),{type:k,id,next}=form.dataset;
  Object.keys(v).forEach(n=>v[n]=v[n].trim());
  if('name' in v&&!v.name){let input=form.elements.namedItem('name');input.setCustomValidity(tr('Enter a name','Введите название'));return input.reportValidity()}
  if(form.id==='profile'){Object.assign(db,v);return save(tr('Profile saved','Профиль сохранён'))}
@@ -266,5 +362,5 @@ document.addEventListener('submit',e=>{
  save(tr('Saved','Сохранено'));if(next)editor(next)
 })
 document.addEventListener('keydown',e=>{if(e.key==='Escape')document.body.classList.remove('open')});
-let today=day();setInterval(()=>{if(today!==day()&&!modal.open&&page==='dashboard'){today=day();render()}},30000)
+let today=day();setInterval(()=>{if(user&&today!==day()&&!modal.open&&page==='dashboard'){today=day();render()}},30000)
 render();
